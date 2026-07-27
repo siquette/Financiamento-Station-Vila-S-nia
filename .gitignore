@@ -1,0 +1,12 @@
+# Dados sensíveis — NUNCA versionar
+data/financiamento.db
+boletos/
+*.db
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.streamlit/secrets.toml
+boletos/.gitkeep
