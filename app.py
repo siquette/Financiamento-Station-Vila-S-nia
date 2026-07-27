@@ -134,20 +134,117 @@ with aba_visao:
 
     st.subheader("Onde você está")
 
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Parte Integra (sua)", brl(total_integra_prev),
-              help="Soma real das parcelas contratadas com a Integra "
-                   "(entrada + mensais + anuais + parcela única).")
-    c2.metric("Já pago à Integra", brl(pago_integra),
+    # --- Bloco Integra: dívida finita, tudo que paga abate ---
+    st.markdown("**Integra** — parte não financiada (paga direto à incorporadora)")
+    i1, i2, i3 = st.columns(3)
+    i1.metric("Total (sua parte)", brl(total_integra_prev),
+              help="Soma real das parcelas: entrada + mensais + anuais + parcela única.")
+    i2.metric("Já pago", brl(pago_integra),
               delta=f"{n_pagas_integra} de {len(integra)} parcelas")
-    c3.metric("Falta à Integra", brl(total_integra_prev - pago_integra))
-    c4.metric("Financiamento CAIXA", brl(FINANCIAMENTO_CAIXA),
-              help="Começa a ser amortizado após a obra (set/2029). "
-                   "Durante a obra você paga só juros+seguro+taxa.")
+    i3.metric("Falta", brl(total_integra_prev - pago_integra))
 
-    # Barra de progresso da Integra
-    prog = pago_integra / total_integra_prev if total_integra_prev else 0
-    st.progress(min(prog, 1.0), text=f"Integra quitada: {prog:.0%}")
+    # --- Bloco CAIXA: dívida com juros; "pago" e "saldo" NÃO são complementares ---
+    # Cálculos:
+    #   saldo devedor   = principal que você ainda deve (só cai na amortização)
+    #   já desembolsado = soma do que você efetivamente pagou (juros de obra + amort.)
+    #   encargo do mês  = o que vence este mês (o número acionável)
+    desembolsado_caixa = sum(
+        (pg["valor_pago"] or 0)
+        for (org, _rid), pg in pagos.items() if org == "caixa"
+    )
+    n_pagas_caixa = sum(
+        1 for (org, _rid), pg in pagos.items()
+        if org == "caixa" and pg.get("valor_pago") is not None
+    )
+
+    # saldo devedor atual: se já amortizou, pega o último saldo pago; senão, o total
+    saldo_caixa = FINANCIAMENTO_CAIXA
+    amort_ordenada = sorted(
+        [p for p in caixa if p["fase"] != "obra"], key=lambda x: x["num"]
+    )
+    for p in amort_ordenada:
+        if (status_parcela("caixa", p["id"], pagos) or {}).get("valor_pago") is not None:
+            saldo_caixa = p["saldo_dev"]
+
+    # encargo do mês corrente (primeira parcela CAIXA em aberto do mês atual)
+    hoje_m = date.today()
+    encargo_mes = None
+    for p in caixa:
+        v = datetime.fromisoformat(p["vencimento"]).date()
+        if v.year == hoje_m.year and v.month == hoje_m.month:
+            encargo_mes = p["encargo"]
+            break
+
+    st.markdown("**CAIXA** — financiamento MCMV (420 meses)")
+    x1, x2, x3, x4 = st.columns(4)
+    x1.metric("Saldo devedor", brl(saldo_caixa),
+              help="Quanto você ainda deve de principal. É o 'falta' real da CAIXA — "
+                   "só começa a cair na amortização (após set/2029). O seguro cobre "
+                   "este valor.")
+    x2.metric("Já desembolsado", brl(desembolsado_caixa),
+              delta=f"{n_pagas_caixa} parcelas" if n_pagas_caixa else "nada pago ainda",
+              help="Soma do que você efetivamente pagou à CAIXA (juros de obra, "
+                   "seguro, taxa e, depois, amortização). NÃO é o mesmo que abater "
+                   "o saldo — na obra, você paga sem reduzir o principal.")
+    x3.metric("Encargo deste mês",
+              brl(encargo_mes) if encargo_mes else "—",
+              help="O que vence este mês para a CAIXA. Zero enquanto a primeira "
+                   "parcela (set/2026) não chega.")
+    x4.metric("Financiamento total", brl(FINANCIAMENTO_CAIXA),
+              help="Principal financiado. Ponto de partida do saldo devedor.")
+
+    # Barras de progresso lado a lado
+    col_pi, col_pc = st.columns(2)
+
+    with col_pi:
+        prog = pago_integra / total_integra_prev if total_integra_prev else 0
+        st.progress(min(prog, 1.0), text=f"Integra quitada: {prog:.0%}")
+
+    with col_pc:
+        # A CAIXA tem duas fases. A barra reflete a fase em que você está:
+        #  - Fase de obra (até ~09/2029): você paga juros/seguro/taxa, sem abater
+        #    o saldo. Aqui a barra mede ESFORÇO (parcelas de obra pagas), não dívida.
+        #  - Fase de amortização: aí sim a barra mede o SALDO DEVEDOR abatido.
+        parc_obra = [p for p in caixa if p["fase"] == "obra"]
+        parc_amort = [p for p in caixa if p["fase"] != "obra"]
+
+        obra_pagas = sum(
+            1 for p in parc_obra
+            if (status_parcela("caixa", p["id"], pagos) or {}).get("valor_pago") is not None
+        )
+        amort_pagas = sum(
+            1 for p in parc_amort
+            if (status_parcela("caixa", p["id"], pagos) or {}).get("valor_pago") is not None
+        )
+
+        if amort_pagas == 0:
+            # ainda na obra (ou antes dela): mede parcelas de obra pagas
+            total_obra = len(parc_obra) or 1
+            p_obra = obra_pagas / total_obra
+            st.progress(
+                min(p_obra, 1.0),
+                text=f"CAIXA · fase de obra: {obra_pagas} de {total_obra} parcelas",
+            )
+        else:
+            # já amortizando: mede o saldo devedor abatido
+            saldo_atual = FINANCIAMENTO_CAIXA
+            for p in sorted(parc_amort, key=lambda x: x["num"]):
+                if (status_parcela("caixa", p["id"], pagos) or {}).get("valor_pago") is not None:
+                    saldo_atual = p["saldo_dev"]
+            abatido = 1 - (saldo_atual / FINANCIAMENTO_CAIXA)
+            st.progress(
+                min(max(abatido, 0), 1.0),
+                text=f"CAIXA · saldo quitado: {abatido:.1%}",
+            )
+
+    # Nota sobre a fase de obra — evita a leitura errada de "0% = parado"
+    if not any(
+        (status_parcela("caixa", p["id"], pagos) or {}).get("valor_pago") is not None
+        for p in caixa if p["fase"] != "obra"
+    ):
+        st.caption("Durante a obra (até set/2029) você paga juros, seguro e taxa — "
+                   "isso ainda não abate o saldo de R$ 176.000. A amortização do "
+                   "principal começa depois da entrega.")
 
     st.divider()
 
@@ -506,7 +603,8 @@ with aba_notas:
 
     notas = db.get_notas()
     if not notas:
-        st.info("Nenhuma anotação ainda.")
+        st.info("Nenhuma anotação ainda. A primeira boa candidata: o protocolo "
+                "da ligação que você fez à CAIXA sobre a taxa do CCA.")
     else:
         # filtro por assunto
         tags_existentes = sorted({n["tag"] for n in notas if n["tag"]})
