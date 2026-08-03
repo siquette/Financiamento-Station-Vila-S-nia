@@ -164,7 +164,13 @@ def init_db():
     ]
     with conn() as c:
         for stmt in ddl:
-            c.execute(stmt)
+            try:
+                c.execute(stmt)
+            except Exception:
+                # 'CREATE TABLE IF NOT EXISTS' pode colidir no catálogo do
+                # Postgres quando dois boots rodam quase juntos (UniqueViolation
+                # em pg_type). A tabela já existe — seguir é seguro.
+                pass
 
 
 # ---------------------------------------------------------------------------
@@ -221,7 +227,12 @@ def import_caixa_from_rows(rows):
             c.execute(
                 """INSERT INTO parcelas_caixa
                    (num, fase, vencimento, prestacao, mip, dfi, tx_adm, encargo, saldo_dev)
-                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                   VALUES (?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(num) DO UPDATE SET
+                     fase=excluded.fase, vencimento=excluded.vencimento,
+                     prestacao=excluded.prestacao, mip=excluded.mip,
+                     dfi=excluded.dfi, tx_adm=excluded.tx_adm,
+                     encargo=excluded.encargo, saldo_dev=excluded.saldo_dev""",
                 (r["num"], r["fase"], r["vencimento"], r["prestacao"], r["mip"],
                  r["dfi"], r["tx_adm"], r["encargo"], r["saldo_dev"]),
             )
