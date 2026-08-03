@@ -304,7 +304,7 @@ with aba_visao:
                 Previsto=vencidos["Previsto"].map(brl),
                 Pago=vencidos["Pago"].map(lambda v: brl(v) if pd.notna(v) else "—"),
             )[["Credor", "Descrição", "Vencimento", "Previsto", "Status"]],
-            hide_index=True, use_container_width=True,
+            hide_index=True, width='stretch',
         )
 
     st.markdown("**A vencer:**")
@@ -312,7 +312,7 @@ with aba_visao:
         proximos.assign(
             Previsto=proximos["Previsto"].map(brl),
         )[["Credor", "Descrição", "Vencimento", "Previsto"]],
-        hide_index=True, use_container_width=True,
+        hide_index=True, width='stretch',
     )
 
     st.divider()
@@ -347,7 +347,7 @@ with aba_visao:
                 CAIXA=dft["CAIXA"].map(brl),
                 Total=dft["Total"].map(brl),
             ),
-            hide_index=True, use_container_width=True,
+            hide_index=True, width='stretch',
         )
     else:
         st.info("Nenhum pagamento registrado ainda. Marque na aba 'Marcar pagamentos' "
@@ -428,7 +428,7 @@ with aba_pagar:
     edited = st.data_editor(
         df_edit,
         hide_index=True,
-        use_container_width=True,
+        width='stretch',
         height=420,
         column_config={
             "_id": None,  # oculto
