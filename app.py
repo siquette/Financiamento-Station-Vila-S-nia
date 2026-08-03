@@ -489,17 +489,34 @@ with aba_amort:
             min_value=0.0, step=1000.0,
             help="Comece com o saldo no início da amortização; ajuste conforme for pagando.",
         )
-        extra = st.number_input(
-            "Valor da amortização extra (R$)",
-            value=10000.0, min_value=0.0, step=1000.0,
-        )
-    with col2:
         prest = st.number_input(
             "Prestação mensal (A+J, sem seguro/taxa) (R$)",
             value=1124.39, min_value=0.01, step=10.0,
         )
-        modo = st.radio("Objetivo da amortização",
-                        ["Reduzir prazo", "Reduzir prestação"], horizontal=False)
+    with col2:
+        modo = st.radio("O que você quer simular",
+                        ["Reduzir prazo", "Reduzir prestação", "Combinar os dois"],
+                        horizontal=False)
+
+    # Campos de valor dependem do modo escolhido
+    if modo == "Combinar os dois":
+        cc1, cc2 = st.columns(2)
+        with cc1:
+            extra_prazo = st.number_input(
+                "Valor para reduzir PRAZO (R$)",
+                value=25000.0, min_value=0.0, step=1000.0,
+            )
+        with cc2:
+            extra_prest = st.number_input(
+                "Valor para reduzir PRESTAÇÃO (R$)",
+                value=25000.0, min_value=0.0, step=1000.0,
+            )
+        extra = extra_prazo + extra_prest
+    else:
+        extra = st.number_input(
+            "Valor da amortização extra (R$)",
+            value=10000.0, min_value=0.0, step=1000.0,
+        )
 
     def simular(saldo0, prestacao, juros, extra_amort):
         """Roda PRICE mês a mês. Retorna (n_meses, total_pago, total_juros)."""
@@ -522,6 +539,12 @@ with aba_amort:
             meses += 1
         return meses, total_pago, total_juros
 
+    def nova_prestacao(saldo_novo, n_rest, i):
+        """PRICE: prestação para quitar saldo_novo em n_rest meses."""
+        if n_rest <= 0:
+            return 0.0
+        return saldo_novo * i / (1 - (1 + i) ** (-n_rest))
+
     base = simular(saldo, prest, JUROS_MENSAL, 0)
 
     if base is None:
@@ -530,11 +553,8 @@ with aba_amort:
         n0, pago0, juros0 = base
 
         if modo == "Reduzir prazo":
-            # aplica o extra de uma vez agora e mantém a prestação
             novo = simular(max(saldo - extra, 0), prest, JUROS_MENSAL, 0)
             n1, pago1, juros1 = novo
-            # o extra também é desembolso
-            pago1_total = pago1 + extra
 
             m1, m2, m3 = st.columns(3)
             m1.metric("Prazo sem amortizar", f"{n0} meses", help=f"≈ {n0/12:.1f} anos")
@@ -547,16 +567,10 @@ with aba_amort:
                 f"**{n0 - n1} meses** antes (≈ {(n0-n1)/12:.1f} anos) e paga "
                 f"**{brl(juros0 - juros1)}** a menos de juros no total."
             )
-        else:
-            # reduzir prestação: recalcula prestação para o prazo restante original
+
+        elif modo == "Reduzir prestação":
             saldo_novo = max(saldo - extra, 0)
-            n_rest = n0
-            # PRICE: P = S * i / (1 - (1+i)^-n)
-            i = JUROS_MENSAL
-            if n_rest > 0:
-                nova_prest = saldo_novo * i / (1 - (1 + i) ** (-n_rest))
-            else:
-                nova_prest = 0.0
+            nova_prest = nova_prestacao(saldo_novo, n0, JUROS_MENSAL)
 
             m1, m2, m3 = st.columns(3)
             m1.metric("Prestação atual", brl(prest))
@@ -565,9 +579,57 @@ with aba_amort:
             m3.metric("Alívio mensal", brl(prest - nova_prest))
 
             st.markdown(
-                f"Aplicando **{brl(extra)}** e mantendo o prazo de **{n_rest} meses**, "
+                f"Aplicando **{brl(extra)}** e mantendo o prazo de **{n0} meses**, "
                 f"a prestação (A+J) cai de {brl(prest)} para **{brl(nova_prest)}** — "
                 f"alívio de {brl(prest - nova_prest)} por mês."
+            )
+
+        else:  # Combinar os dois
+            # ORDEM FIXA: prazo primeiro (sobre saldo cheio, maximiza economia de
+            # juros), depois prestação (sobre o saldo e prazo já reduzidos).
+            # A ordem importa nos números — por isso é declarada na tela.
+
+            # Passo 1: aplica extra_prazo reduzindo prazo (mantém prestação)
+            apos_prazo = simular(max(saldo - extra_prazo, 0), prest, JUROS_MENSAL, 0)
+            n1, _, juros1 = apos_prazo
+            saldo_apos_prazo = max(saldo - extra_prazo, 0)
+
+            # Passo 2: aplica extra_prest reduzindo prestação, no prazo n1 já encurtado
+            saldo_final = max(saldo_apos_prazo - extra_prest, 0)
+            nova_prest = nova_prestacao(saldo_final, n1, JUROS_MENSAL)
+
+            st.info(
+                "**Ordem aplicada:** primeiro o valor de prazo (sobre o saldo cheio), "
+                "depois o valor de prestação (sobre o saldo e prazo já reduzidos). "
+                "A ordem afeta o resultado — esta maximiza a economia de juros.",
+                icon="ℹ️",
+            )
+
+            st.markdown("**Efeito no prazo** (do valor de redução de prazo)")
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Prazo sem amortizar", f"{n0} meses", help=f"≈ {n0/12:.1f} anos")
+            m2.metric("Prazo após amortizar", f"{n1} meses",
+                      delta=f"-{n0 - n1} meses", delta_color="inverse")
+            m3.metric("Juros economizados", brl(juros0 - juros1))
+
+            st.markdown("**Efeito na prestação** (do valor de redução de prestação)")
+            p1, p2, p3 = st.columns(3)
+            p1.metric("Prestação atual", brl(prest))
+            p2.metric("Prestação após amortizar", brl(nova_prest),
+                      delta=brl(nova_prest - prest), delta_color="inverse")
+            p3.metric("Alívio mensal", brl(prest - nova_prest))
+
+            st.markdown(
+                f"Aplicando **{brl(extra_prazo)}** para prazo e **{brl(extra_prest)}** "
+                f"para prestação (total {brl(extra)}): o financiamento encerra "
+                f"**{n0 - n1} meses** antes (≈ {(n0-n1)/12:.1f} anos), a prestação cai "
+                f"para **{brl(nova_prest)}** (alívio de {brl(prest - nova_prest)}/mês), "
+                f"e você economiza **{brl(juros0 - juros1)}** de juros pela redução de prazo."
+            )
+            st.caption(
+                "Nota: a economia de juros mostrada vem da redução de prazo. A redução "
+                "de prestação alivia o mês mas, mantendo o prazo, não corta juros — "
+                "só redistribui. Por isso a ordem prazo→prestação é a mais econômica."
             )
 
         st.caption("Não inclui seguro (MIP/DFI) nem tarifa de administração (R$ 25/mês), "
