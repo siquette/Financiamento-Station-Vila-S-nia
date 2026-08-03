@@ -35,6 +35,16 @@ db.init_db()
 db.seed_integra()
 db.seed_caixa()   # auto-importa data/caixa.csv (gera se não existir)
 
+# Aviso de persistência: sem Postgres na nuvem, os dados somem na hibernação.
+if not db.USING_PG:
+    st.warning(
+        "⚠️ Rodando com banco local (SQLite). No seu PC isso é normal e os dados "
+        "ficam salvos. **Mas se este app estiver no Streamlit Cloud, os pagamentos "
+        "vão sumir quando ele hibernar** — configure `DATABASE_URL` nos Secrets "
+        "(Neon/Postgres) para persistir. Veja o README.",
+        icon="⚠️",
+    )
+
 
 # ---------------------------------------------------------------------------
 # Helpers

@@ -1,12 +1,14 @@
 # Dados sensíveis — NUNCA versionar
 data/financiamento.db
-boletos/
 *.db
+boletos/
+!boletos/.gitkeep
+
+# Segredos (connection string do Postgres tem senha) — NUNCA versionar
+.streamlit/secrets.toml
 
 # Python
 __pycache__/
 *.pyc
 .venv/
 venv/
-.streamlit/secrets.toml
-boletos/.gitkeep

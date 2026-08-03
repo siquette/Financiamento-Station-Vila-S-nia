@@ -1,47 +1,66 @@
 # Controle de Financiamento — Station Vila Sônia
 
-Dashboard pessoal para acompanhar os dois credores do apartamento:
-**Integra** (parte não financiada, paga direto à incorporadora) e
+Dashboard pessoal dos dois credores: **Integra** (parte não financiada) e
 **CAIXA** (financiamento MCMV, 420 meses).
+
+## Persistência: leia isto primeiro
+
+O app usa **Postgres** quando há uma connection string configurada, e cai para
+**SQLite local** quando não há. Isso importa por causa de ONDE você roda:
+
+- **No seu PC**: SQLite local funciona perfeito. Não precisa fazer nada.
+- **No Streamlit Cloud**: o container é efêmero — hiberna e renasce só com o
+  que está no Git. Um SQLite local **é apagado na hibernação** e você perde os
+  pagamentos marcados. Por isso, na nuvem, é obrigatório configurar Postgres.
+
+### Passo a passo do Postgres (Neon) — uma vez só
+
+1. Crie um projeto no [Neon](https://neon.tech) (plano free basta: 0,5 GB,
+   sem cartão, não expira).
+2. No projeto: **Connection Details** → copie a connection string
+   (`postgresql://...`). Ela contém senha — trate como senha.
+3. No Streamlit Cloud: **Settings → Secrets** → cole:
+   ```
+   DATABASE_URL = "postgresql://usuario:senha@ep-xxxx.sa-east-1.aws.neon.tech/neondb?sslmode=require"
+   ```
+4. `git push` → o Streamlit redeploya → os dados agora persistem entre
+   hibernações. O schema é criado sozinho no primeiro boot.
+
+Para rodar local conectando no mesmo Postgres, copie
+`.streamlit/secrets.toml.example` para `.streamlit/secrets.toml` e preencha.
+Esse arquivo está no `.gitignore` — nunca é versionado.
 
 ## Rodar
 
 ```bash
 pip install -r requirements.txt
-python gera_csv_caixa.py      # gera data/caixa.csv (base de trabalho)
+python gera_csv_caixa.py      # gera data/caixa.csv
 streamlit run app.py
 ```
 
-O banco (`data/financiamento.db`) é criado e semeado automaticamente na
-primeira execução, com os dados reais dos contratos.
+## Abas
 
-## O que cada aba faz
-
-- **Visão geral** — quanto você já quitou da Integra, próximos vencimentos
-  dos dois credores, parcelas vencidas não marcadas, e o painel de
-  divergências entre os contratos (o ponto a cobrar da Integra).
-- **Marcar pagamentos** — tabela editável; marque pago, data e valor real.
-  Salva em SQLite, persiste entre sessões.
-- **Simular amortização** — estimativa de redução de prazo ou de prestação
-  ao amortizar o saldo CAIXA. É estimativa didática, não a conta oficial.
+- **Visão geral** — Integra (total/pago/falta) e CAIXA (saldo devedor,
+  desembolsado, encargo do mês), barras de progresso por fase, próximos
+  vencimentos, totais por ano para o IR, export CSV.
+- **Marcar pagamentos** — marca pago/data/valor real. Persiste no banco.
+- **Simular amortização** — estimativa de redução de prazo/prestação.
+- **Anotações** — log datado (ligações, protocolos, decisões).
 
 ## Decisões de arquitetura
 
-- **SQLite, não Google Sheets**: arquivo único, sem API/auth/rede, transacional.
-  O `st.data_editor` já dá a interface de edição — não precisa de duas.
-- **Teórico ≠ realizado**: o cronograma contratado (Integra e CAIXA) é imutável
-  e vem do banco. Você só edita `pagamentos`. O app cruza os dois.
-- **Boletos fora do Git**: a pasta `boletos/` está no `.gitignore`. O banco
-  guarda só o caminho do PDF, nunca o arquivo — boleto tem CPF e linha
-  digitável, que não podem entrar num histórico de repositório.
+- **Postgres na nuvem, SQLite local, mesma API**: o `db.py` detecta o backend
+  por `st.secrets["DATABASE_URL"]`. O `app.py` não sabe nem se importa qual é.
+- **Teórico ≠ realizado**: cronograma contratado é imutável; você só edita
+  `pagamentos`. O app cruza os dois.
+- **Boletos fora do Git**: `boletos/` no `.gitignore`. O banco guarda só o
+  caminho, nunca o PDF (tem CPF e linha digitável).
+- **Secrets fora do Git**: a connection string tem senha; vive em
+  `st.secrets`, nunca no repositório.
 
-## Dados que ainda dependem de terceiros
+## Pendências de dados (dependem de terceiros)
 
-- **Fase de amortização da CAIXA**: `gera_csv_caixa.py` usa a prestação fixa
-  (R$ 1.124,39) e MIP aproximado. Para fidelidade total, reimporte o CSV
-  oficial da CAIXA quando tiver o arquivo completo das 420 linhas.
-- **Divergência de valores** (R$ 163.008 → R$ 176.000 no financiamento):
-  a esclarecer com a Integra. O app mostra, não resolve.
-- **Cronograma Integra**: as mensais estão com início real 20/06/2026
-  (o contrato dizia 05/2027). Se o carnê real divergir, ajuste em `db.py`.
-```
+- Fase de amortização da CAIXA usa prestação fixa (R$ 1.124,39) e MIP
+  aproximado. Reimporte o CSV oficial para fidelidade total.
+- Divergência R$ 163.008 → R$ 176.000 no financiamento: a esclarecer com a
+  Integra. O app mostra, não resolve.
